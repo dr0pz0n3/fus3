@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>fus3 // b0mb</title>
+  <link rel="icon" type="image/png" href="assets/b0mb_favicon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="wrap">
+    <div class="page-head">
+      <h1>units</h1>
+      <div class="sub">create, configure, upload loot, generate one-time download links, inspect per-unit logs</div>
+    </div>
+
+    <div class="grid two">
+      <div class="card">
+        <div class="card-head"><h2>create unit</h2></div>
+        <form id="create-form" class="form-row">
+          <div class="field" style="flex:1">
+            <label for="create-label">label</label>
+            <input id="create-label" type="text" placeholder="target-01" required>
+          </div>
+          <div class="field" style="align-self:flex-end">
+            <button class="btn primary" type="submit">create</button>
+          </div>
+        </form>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>upload config / loot</h2></div>
+        <form id="upload-form">
+          <div class="form-row">
+            <div class="field">
+              <label for="upload-unit">unit</label>
+              <select id="upload-unit"></select>
+            </div>
+            <div class="field">
+              <label for="upload-dest">dest</label>
+              <input id="upload-dest" type="text" placeholder="dropbox/" required>
+            </div>
+          </div>
+          <div class="field">
+            <label for="upload-file">file</label>
+            <input id="upload-file" type="file" required>
+          </div>
+          <button class="btn primary" type="submit">upload (multipart)</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card" id="loot-card" hidden>
+      <div class="card-head"><h2>one-time loot link</h2><span class="spacer"></span><button class="btn sm" id="loot-close">close</button></div>
+      <dl class="kv">
+        <dt>one-time jwt</dt><dd><pre class="code" id="loot-token"></pre></dd>
+        <dt>curl cmd</dt><dd><pre class="code" id="loot-cmd"></pre></dd>
+      </dl>
+      <div class="btn-row" style="margin-top:10px">
+        <button class="btn sm" id="loot-copy-token">copy jwt</button>
+        <button class="btn sm" id="loot-copy-cmd">copy curl cmd</button>
+        <span class="form-hint">consumed by the unit via /download — never call it from the gui</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>units</h2><span class="spacer"></span><span class="count" id="units-count">0</span>
+        <button class="btn sm" id="units-refresh">refresh</button>
+      </div>
+      <div id="units-body"><div class="skeleton">loading...</div></div>
+    </div>
+  </main>
+
+  <script>
+    "use strict";
+
+    const logViews = new Map();
+
+    document.addEventListener("DOMContentLoaded", async () => {
+      if (!(await App.initPage("units.html"))) return;
+      document.getElementById("units-refresh").addEventListener("click", loadUnits);
+      document.getElementById("create-form").addEventListener("submit", onCreate);
+      document.getElementById("upload-form").addEventListener("submit", onUpload);
+      document.getElementById("loot-close").addEventListener("click", () => {
+        document.getElementById("loot-card").hidden = true;
+      });
+      document.getElementById("loot-copy-token").addEventListener("click", () => {
+        App.copyText(document.getElementById("loot-token").textContent).then((ok) => App.toast(ok ? "jwt copied" : "copy failed", ok ? "ok" : "err"));
+      });
+      document.getElementById("loot-copy-cmd").addEventListener("click", () => {
+        App.copyText(document.getElementById("loot-cmd").textContent).then((ok) => App.toast(ok ? "cmd copied" : "copy failed", ok ? "ok" : "err"));
+      });
+      await loadUnits();
+    });
+
+    async function loadUnits() {
+      const body = document.getElementById("units-body");
+      const res = await App.api("/unit");
+      if (!res.ok) {
+        body.innerHTML = `<div class="empty">${App.esc(res.error)}</div>`;
+        return;
+      }
+      const units = (res.data && res.data.units) || [];
+      document.getElementById("units-count").textContent = units.length;
+
+      const select = document.getElementById("upload-unit");
+      select.innerHTML = units
+        .map((u) => `<option value="${App.esc(u.token)}">${App.esc(u.label)} (${App.esc(u.token)})</option>`)
+        .join("");
+
+      if (!units.length) {
+        body.innerHTML = `<div class="empty">no units yet — create one above</div>`;
+        return;
+      }
+      body.innerHTML = `
+        <table class="table">
+          <thead>
+            <tr><th>label</th><th>mode</th><th>token</th><th>created</th><th>actions</th></tr>
+          </thead>
+          <tbody id="units-tbody"></tbody>
+        </table>`;
+      const tbody = document.getElementById("units-tbody");
+      for (const u of units) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${App.esc(u.label)}</td>
+          <td>
+            <select data-act="mode" data-token="${App.esc(u.token)}">
+              ${["boot", "dropbox", "hashcat"].map((m) => `<option${m === u.mode ? " selected" : ""}>${m}</option>`).join("")}
+            </select>
+          </td>
+          <td><code>${App.esc(u.token)}</code></td>
+          <td>${App.esc(App.fmtTime(u.createdAt))}</td>
+          <td><div class="actions">
+            <button class="btn sm" data-act="logs" data-token="${App.esc(u.token)}" data-label="${App.esc(u.label)}">logs</button>
+            <button class="btn sm" data-act="loot" data-token="${App.esc(u.token)}">loot</button>
+            <button class="btn danger sm" data-act="delete" data-token="${App.esc(u.token)}" data-label="${App.esc(u.label)}">delete</button>
+          </div></td>`;
+        tbody.appendChild(tr);
+
+        const expanded = logViews.get(u.token);
+        if (expanded && expanded.kind === "logs") {
+          const sub = document.createElement("tr");
+          sub.className = "subrow";
+          sub.innerHTML = `<td colspan="5"><div class="panel" data-sub="${App.esc(u.token)}"></div></td>`;
+          tbody.appendChild(sub);
+          renderLogPanel(u.token);
+        }
+      }
+
+      $$("select[data-act=mode]", tbody).forEach((sel) => {
+        sel.addEventListener("change", async () => {
+          const res = await App.api("/unit", { method: "PATCH", body: { token: sel.dataset.token, mode: sel.value } });
+          if (res.ok) App.toast(`mode → ${sel.value}`);
+          else { App.toast(res.error, "err"); loadUnits(); }
+        });
+      });
+      $$("button[data-act=logs]", tbody).forEach((btn) => {
+        btn.addEventListener("click", () => toggleLogView(btn.dataset.token, btn.dataset.label));
+      });
+      $$("button[data-act=loot]", tbody).forEach((btn) => {
+        btn.addEventListener("click", () => generateLoot(btn.dataset.token));
+      });
+      $$("button[data-act=delete]", tbody).forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          if (!confirm(`delete unit "${btn.dataset.label}" (${btn.dataset.token})?`)) return;
+          const res = await App.api("/unit", { method: "DELETE", body: { token: btn.dataset.token } });
+          if (res.ok) { App.toast("unit deleted"); logViews.delete(btn.dataset.token); }
+          else App.toast(res.error, "err");
+          loadUnits();
+        });
+      });
+    }
+
+    async function onCreate(e) {
+      e.preventDefault();
+      const label = document.getElementById("create-label").value.trim();
+      const res = await App.api("/unit", { method: "POST", body: { label } });
+      if (res.ok) {
+        App.toast(`unit created: ${res.data.token}`);
+        document.getElementById("create-label").value = "";
+        loadUnits();
+      } else {
+        App.toast(res.error, "err");
+      }
+    }
+
+    async function onUpload(e) {
+      e.preventDefault();
+      const token = document.getElementById("upload-unit").value;
+      const dest = document.getElementById("upload-dest").value;
+      const file = document.getElementById("upload-file").files[0];
+      if (!token || !file) { App.toast("pick a unit and a file", "warn"); return; }
+      const form = new FormData();
+      form.append("token", token);
+      form.append("dest", dest);
+      form.append("file", file);
+      const res = await App.api("/unit/upload", { method: "POST", form });
+      if (res.ok) App.toast(`uploaded ${file.name} → ${dest}`);
+      else App.toast(res.error, "err");
+    }
+
+    async function generateLoot(token) {
+      const res = await App.api("/unit/generate", { method: "POST", body: { token } });
+      if (!res.ok) { App.toast(res.error, "err"); return; }
+      document.getElementById("loot-card").hidden = false;
+      document.getElementById("loot-token").textContent = res.data.token;
+      document.getElementById("loot-cmd").textContent = res.data.cmd || "(no cmd returned)";
+      document.getElementById("loot-card").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function toggleLogView(token, label) {
+      const view = logViews.get(token);
+      if (view && view.kind === "logs") {
+        logViews.delete(token);
+        loadUnits();
+        return;
+      }
+      logViews.set(token, { kind: "logs", label, page: 1, limit: 50, total: 0, pages: 1, logs: [], selected: null });
+      loadUnits().then(() => fetchLogPage(token));
+    }
+
+    function renderLogPanel(token) {
+      const view = logViews.get(token);
+      const label = view ? view.label : "";
+      const host = document.querySelector(`[data-sub="${token}"]`);
+      if (!host || !view) return;
+      host.innerHTML = `
+        <div class="card-head">
+          <h2>logs — ${App.esc(label)} (${App.esc(token)})</h2><span class="spacer"></span>
+          <button class="btn sm" data-close>close</button>
+        </div>
+        <div class="pager">
+          <button class="btn sm" data-page="prev" ${view.page <= 1 ? "disabled" : ""}>&laquo; prev</button>
+          <button class="btn sm" data-page="next" ${view.page >= view.pages ? "disabled" : ""}>next &raquo;</button>
+          <label>limit
+            <select data-limit>
+              ${[25, 50, 100, 250, 500].map((n) => `<option${n === view.limit ? " selected" : ""}>${n}</option>`).join("")}
+            </select>
+          </label>
+          <span class="status">page ${view.page}/${view.pages}, total ${view.total}</span>
+        </div>
+        <div class="log-split" style="margin-top:10px">
+          <div data-list><div class="skeleton">loading...</div></div>
+          <div class="panel" data-inspect><div class="empty">click a log to inspect</div></div>
+        </div>`;
+
+      host.querySelector("[data-close]").addEventListener("click", () => {
+        logViews.delete(token);
+        loadUnits();
+      });
+      host.querySelector("[data-page=prev]").addEventListener("click", () => {
+        view.page = Math.max(1, view.page - 1);
+        fetchLogPage(token);
+      });
+      host.querySelector("[data-page=next]").addEventListener("click", () => {
+        view.page = Math.min(view.pages, view.page + 1);
+        fetchLogPage(token);
+      });
+      host.querySelector("[data-limit]").addEventListener("change", (e) => {
+        view.limit = parseInt(e.target.value, 10);
+        view.page = 1;
+        fetchLogPage(token);
+      });
+
+      const list = host.querySelector("[data-list]");
+      const inspect = host.querySelector("[data-inspect]");
+      App.renderLogInspect(inspect, view.selected);
+      App.renderLogsInto(list, view.logs, (log) => {
+        view.selected = log;
+        App.renderLogInspect(inspect, log);
+        $$(".log-line", list).forEach((el) => el.classList.toggle("selected", el.dataset.id === log._id));
+      }, view.selected && view.selected._id);
+    }
+
+    async function fetchLogPage(token) {
+      const view = logViews.get(token);
+      if (!view) return;
+      const res = await App.api(`/l/?token=${encodeURIComponent(token)}&page=${view.page}&limit=${view.limit}`);
+      if (!res.ok) {
+        view.logs = [];
+        view.total = 0;
+        view.pages = 1;
+        renderLogPanel(token);
+        const host = document.querySelector(`[data-sub="${token}"]`);
+        if (host) {
+          const list = host.querySelector("[data-list]");
+          if (list) list.innerHTML = `<div class="empty">${App.esc(res.error)}</div>`;
+        }
+        return;
+      }
+      view.logs = res.data.logs || [];
+      view.page = res.data.page;
+      view.limit = res.data.limit;
+      view.total = res.data.total;
+      view.pages = res.data.pages;
+      renderLogPanel(token);
+    }
+  </script>
+</body>
+</html>

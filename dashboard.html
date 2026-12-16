@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>fus3 // b0mb</title>
+  <link rel="icon" type="image/png" href="assets/b0mb_favicon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="wrap">
+    <div class="page-head">
+      <h1>dashboard</h1>
+      <div class="sub">units overview + agent queue + endpoint generator</div>
+    </div>
+
+    <div class="grid two">
+      <div class="card">
+        <div class="card-head">
+          <h2>units</h2><span class="spacer"></span><span class="count" id="units-count">-</span>
+          <button class="btn sm" id="units-refresh">refresh</button>
+        </div>
+        <div id="units-body"><div class="skeleton">loading...</div></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>agent queue</h2><span class="spacer"></span><span class="count" id="agents-count">-</span>
+          <button class="btn sm" id="agents-refresh">refresh</button>
+        </div>
+        <div id="agents-body"><div class="skeleton">loading...</div></div>
+      </div>
+    </div>
+
+    <div class="card" id="generator-card" hidden>
+      <div class="card-head"><h2>endpoint generator</h2></div>
+      <div class="gen-controls">
+        <div class="field">
+          <label for="gen-unit">unit</label>
+          <select id="gen-unit"></select>
+        </div>
+        <div class="field">
+          <label for="gen-method">http method</label>
+          <select id="gen-method">
+            <option>GET</option><option>POST</option><option>PUT</option>
+            <option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label>type</label>
+        <div class="gen-types" id="gen-types">
+          <label><input type="radio" name="gen-type" value="normal" checked>normal hit</label>
+          <label><input type="radio" name="gen-type" value="redirect">redirect</label>
+          <label><input type="radio" name="gen-type" value="content">content serve</label>
+          <label><input type="radio" name="gen-type" value="picture">picture (1px)</label>
+          <label><input type="radio" name="gen-type" value="iframe">iframe</label>
+        </div>
+      </div>
+      <div id="gen-inputs">
+        <div class="form-row" data-for="redirect">
+          <div class="field">
+            <label for="gen-url">redirect target</label>
+            <input id="gen-url" type="text" placeholder="https://target.example/">
+          </div>
+        </div>
+        <div class="form-row" data-for="content" hidden>
+          <div class="field">
+            <label for="gen-mime">content type</label>
+            <input id="gen-mime" type="text" placeholder="text/javascript">
+          </div>
+          <div class="field" style="flex:2">
+            <label for="gen-inject">body to serve (inject)</label>
+            <textarea id="gen-inject" rows="2" placeholder="alert(document.cookie);"></textarea>
+          </div>
+        </div>
+        <div class="form-row" data-for="iframe" hidden>
+          <div class="field">
+            <label for="gen-frame-url">frame url (required)</label>
+            <input id="gen-frame-url" type="text" placeholder="http://target.example/">
+          </div>
+          <div class="field">
+            <label for="gen-frame-inject">js inject (optional)</label>
+            <input id="gen-frame-inject" type="text" placeholder="alert(1);">
+          </div>
+          <div class="field">
+            <label for="gen-frame-title">title (optional)</label>
+            <input id="gen-frame-title" type="text" placeholder="page title">
+          </div>
+        </div>
+        <div class="form-hint" id="gen-hint"></div>
+      </div>
+      <div class="url-preview" style="margin-top:12px">
+        <pre class="code" id="gen-preview"></pre>
+      </div>
+      <div class="url-preview" style="margin-top:8px">
+        <pre class="code" id="gen-snippet"></pre>
+      </div>
+      <div class="btn-row" style="margin-top:10px">
+        <button class="btn primary sm" id="gen-copy-url">copy url</button>
+        <button class="btn sm" id="gen-copy-snippet">copy snippet</button>
+        <span class="form-hint" id="gen-copied"></span>
+      </div>
+    </div>
+
+    <div class="card" id="f4k3-card">
+      <div class="card-head">
+        <h2>f4k3</h2><span class="spacer"></span>
+        <a class="form-hint" id="f4k3-link" href="#" target="_blank" rel="noopener">open in new tab</a>
+      </div>
+      <iframe class="embed" id="f4k3-frame" title="f4k3" loading="lazy"></iframe>
+    </div>
+  </main>
+
+  <script>
+    "use strict";
+    document.addEventListener("DOMContentLoaded", async () => {
+      if (!(await App.initPage("dashboard.html"))) return;
+      loadUnits();
+      loadAgents();
+      setupGenerator();
+      setupF4k3();
+    });
+
+    function setupF4k3() {
+      let host = "";
+      try { host = new URL(App.Store.url).hostname; } catch (_) { host = ""; }
+      if (host.startsWith("api.")) host = host.slice(4);
+      const card = document.getElementById("f4k3-card");
+      if (!host) { card.hidden = true; return; }
+      const src = `https://${host}`;
+      document.getElementById("f4k3-frame").src = src;
+      const link = document.getElementById("f4k3-link");
+      link.href = src;
+      link.textContent = src;
+    }
+
+    async function loadUnits() {
+      const body = document.getElementById("units-body");
+      const res = await App.api("/unit");
+      if (!res.ok) {
+        body.innerHTML = `<div class="empty">${App.esc(res.error)}</div>`;
+        return;
+      }
+      const units = (res.data && res.data.units) || [];
+      document.getElementById("units-count").textContent = units.length;
+      if (!units.length) {
+        body.innerHTML = `<div class="empty">no units — create one on the units page</div>`;
+        return;
+      }
+      body.innerHTML = `
+        <table class="table">
+          <thead><tr><th>label</th><th>mode</th><th>token</th></tr></thead>
+          <tbody>
+            ${units.map((u) => `
+              <tr>
+                <td>${App.esc(u.label)}</td>
+                <td>${App.unitModeBadge(u.mode)}</td>
+                <td><code>${App.esc(u.token)}</code></td>
+              </tr>`).join("")}
+          </tbody>
+        </table>`;
+      const genCard = document.getElementById("generator-card");
+      const genUnit = document.getElementById("gen-unit");
+      genUnit.innerHTML = units
+        .map((u) => `<option value="${App.esc(u.token)}">${App.esc(u.label)} (${App.esc(u.token)})</option>`)
+        .join("");
+      genCard.hidden = units.length === 0;
+      updateGenerator();
+    }
+
+    async function loadAgents() {
+      const body = document.getElementById("agents-body");
+      const res = await App.api("/agents");
+      if (!res.ok) {
+        body.innerHTML = `<div class="empty">${App.esc(res.error)}</div>`;
+        return;
+      }
+      const agents = (res.data && res.data.agents) || [];
+      document.getElementById("agents-count").textContent = agents.length;
+      if (!agents.length) {
+        body.innerHTML = `<div class="empty">agent queue empty</div>`;
+        return;
+      }
+      body.innerHTML = `
+        <table class="table">
+          <thead><tr><th>username</th><th>uid</th><th>status</th><th>file</th></tr></thead>
+          <tbody>
+            ${agents.map((a) => `
+              <tr>
+                <td>${App.esc(a.username)}</td>
+                <td><code>${App.esc(a.uid || a._id)}</code></td>
+                <td><span class="badge ${a.status === "accepted" ? "ok" : "pending"}">${App.esc(a.status)}</span></td>
+                <td>${a.file ? `<code>${App.esc(a.file)}</code>` : "-"}</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>`;
+    }
+
+    function setupGenerator() {
+      document.getElementById("units-refresh").addEventListener("click", loadUnits);
+      document.getElementById("agents-refresh").addEventListener("click", loadAgents);
+
+      document.getElementById("gen-unit").addEventListener("change", updateGenerator);
+      document.getElementById("gen-method").addEventListener("change", updateGenerator);
+      document.getElementById("gen-url").addEventListener("input", updateGenerator);
+      document.getElementById("gen-mime").addEventListener("input", updateGenerator);
+      document.getElementById("gen-inject").addEventListener("input", updateGenerator);
+      document.getElementById("gen-frame-url").addEventListener("input", updateGenerator);
+      document.getElementById("gen-frame-inject").addEventListener("input", updateGenerator);
+      document.getElementById("gen-frame-title").addEventListener("input", updateGenerator);
+      for (const radio of document.querySelectorAll("input[name=gen-type]")) {
+        radio.addEventListener("change", () => {
+          const type = document.querySelector("input[name=gen-type]:checked").value;
+          for (const row of document.querySelectorAll("#gen-inputs .form-row")) {
+            row.hidden = row.dataset.for !== type;
+          }
+          updateGenerator();
+        });
+      }
+
+      document.getElementById("gen-copy-url").addEventListener("click", async () => {
+        const ok = await App.copyText(currentUrl());
+        document.getElementById("gen-copied").textContent = ok ? "url copied" : "copy failed";
+        setTimeout(() => { document.getElementById("gen-copied").textContent = ""; }, 2000);
+      });
+      document.getElementById("gen-copy-snippet").addEventListener("click", async () => {
+        const ok = await App.copyText(currentSnippet());
+        document.getElementById("gen-copied").textContent = ok ? "snippet copied" : "copy failed";
+        setTimeout(() => { document.getElementById("gen-copied").textContent = ""; }, 2000);
+      });
+    }
+
+    function generatorState() {
+      return {
+        unit: document.getElementById("gen-unit").value,
+        type: document.querySelector("input[name=gen-type]:checked").value,
+        method: document.getElementById("gen-method").value,
+        url: document.getElementById("gen-url").value.trim(),
+        mime: document.getElementById("gen-mime").value.trim(),
+        inject: document.getElementById("gen-inject").value.trim(),
+        frameUrl: document.getElementById("gen-frame-url").value.trim(),
+        frameInject: document.getElementById("gen-frame-inject").value.trim(),
+        frameTitle: document.getElementById("gen-frame-title").value.trim(),
+      };
+    }
+
+    function buildQuery(params) {
+      const qs = Object.entries(params)
+        .filter(([, v]) => v !== "" && v != null)
+        .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+        .join("&");
+      return qs ? `?${qs}` : "";
+    }
+
+    function currentUrl() {
+      const s = generatorState();
+      if (!s.unit) return "";
+      let path = `/l/${s.unit}`;
+      let params = {};
+      if (s.type === "picture") {
+        path += "/pic";
+      } else if (s.type === "iframe") {
+        path += "/frame";
+        params = { url: s.frameUrl, inject: s.frameInject, title: s.frameTitle };
+      } else if (s.type === "redirect") {
+        params = { url: s.url };
+      } else if (s.type === "content") {
+        params = { mime: s.mime, inject: s.inject };
+      }
+      return `${App.Store.url}${path}${buildQuery(params)}`;
+    }
+
+    function currentSnippet() {
+      const s = generatorState();
+      const url = currentUrl();
+      if (s.type === "picture") return `<img src="${url}" width="1" height="1" alt="">`;
+      if (s.type === "iframe") return `<iframe src="${url}" title="${App.esc(s.frameTitle)}"></iframe>`;
+      if (s.type === "normal" || s.type === "redirect" || s.type === "content") {
+        return `curl -X ${s.method} '${url}'`;
+      }
+      return url;
+    }
+
+    function updateGenerator() {
+      const s = generatorState();
+      const hint = document.getElementById("gen-hint");
+      const preview = document.getElementById("gen-preview");
+      const snippet = document.getElementById("gen-snippet");
+      const hints = [];
+
+      if (s.type === "picture") {
+        document.getElementById("gen-method").value = "GET";
+        document.getElementById("gen-method").disabled = true;
+        hints.push("1px tracker — no args");
+      } else if (s.type === "iframe") {
+        document.getElementById("gen-method").disabled = true;
+        if (!s.frameUrl) hints.push("frame url is REQUIRED (else the backend replies 400)");
+        else hints.push("optional: js inject into the frame + page title");
+      } else {
+        document.getElementById("gen-method").disabled = false;
+        if (s.type === "redirect") hints.push("redirect is exclusive — mime/inject are ignored by the backend");
+        if (s.type === "content") {
+          if (!s.mime || !s.inject) hints.push("mime + inject are BOTH required — inject alone falls back to a plain \"ok\" reply");
+        }
+        if (s.type === "normal") hints.push("no args — backend replies \"ok\"; any http method works (router.all)");
+      }
+
+      hint.textContent = hints.join(" | ");
+      preview.textContent = currentUrl();
+      snippet.textContent = currentSnippet();
+    }
+  </script>
+</body>
+</html>

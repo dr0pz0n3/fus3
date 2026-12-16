@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>fus3 // b0mb</title>
+  <link rel="icon" type="image/png" href="assets/b0mb_favicon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="wrap">
+    <div class="page-head">
+      <h1>settings</h1>
+      <div class="sub">operator vpn file generation</div>
+    </div>
+
+    <div class="card" style="max-width:560px">
+      <div class="card-head"><h2>operator vpn</h2></div>
+      <form id="vpn-form">
+        <div class="field">
+          <label for="vpn-operator">operator name</label>
+          <input id="vpn-operator" type="text" placeholder="p4p1" required>
+        </div>
+        <button class="btn primary" type="submit" id="vpn-btn">generate .ovpn</button>
+        <span class="form-hint">downloads <code id="vpn-name-hint">{operator}.ovpn</code></span>
+      </form>
+      <div class="panel" id="vpn-result" hidden>
+        <h3 id="vpn-file-name"></h3>
+        <pre class="code" id="vpn-context"></pre>
+        <div class="btn-row" style="margin-top:10px">
+          <button class="btn sm" id="vpn-download">download again</button>
+          <button class="btn sm" id="vpn-copy">copy config</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    "use strict";
+
+    let lastVpn = null;
+
+    document.addEventListener("DOMContentLoaded", async () => {
+      if (!(await App.initPage("settings.html"))) return;
+      document.getElementById("vpn-form").addEventListener("submit", onGenerate);
+      document.getElementById("vpn-download").addEventListener("click", () => lastVpn && doDownload());
+      document.getElementById("vpn-copy").addEventListener("click", () => {
+        if (!lastVpn) return;
+        App.copyText(lastVpn.context).then((ok) => App.toast(ok ? "config copied" : "copy failed", ok ? "ok" : "err"));
+      });
+    });
+
+    function doDownload() {
+      App.downloadBlob(lastVpn.file, lastVpn.context, "text/plain");
+      App.toast(`downloaded ${lastVpn.file}`);
+    }
+
+    async function onGenerate(e) {
+      e.preventDefault();
+      const operator = document.getElementById("vpn-operator").value.trim();
+      const btn = document.getElementById("vpn-btn");
+      btn.disabled = true;
+      btn.textContent = "generating...";
+      const res = await App.api("/settings/operator_vpn", { method: "POST", body: { operator } });
+      btn.disabled = false;
+      btn.textContent = "generate .ovpn";
+      if (!res.ok || !res.data || !res.data.file || !res.data.context) {
+        App.toast(res.error || "unexpected response shape", "err");
+        return;
+      }
+      lastVpn = res.data;
+      document.getElementById("vpn-result").hidden = false;
+      document.getElementById("vpn-file-name").textContent = lastVpn.file;
+      document.getElementById("vpn-context").textContent = lastVpn.context;
+      doDownload();
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>fus3 // b0mb</title>
+  <link rel="icon" type="image/png" href="assets/b0mb_favicon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body class="login-body">
+  <div class="login-card">
+    <img class="logo" src="assets/b0mb.png" alt="b0mb logo">
+    <div class="title">fus3 // b0mb</div>
+    <div class="subtitle">operator console</div>
+
+    <div class="form-error" id="login-error"></div>
+
+    <form id="login-form" autocomplete="off">
+      <div class="field">
+        <label for="f-url">api url</label>
+        <input id="f-url" type="url" placeholder="https://api.b0mbtesting.org" required>
+      </div>
+      <div class="field">
+        <label for="f-prefix">auth prefix</label>
+        <input id="f-prefix" type="text" placeholder="secret path segment" required>
+      </div>
+      <div class="form-row">
+        <div class="field">
+          <label for="f-user">username</label>
+          <input id="f-user" type="text" required>
+        </div>
+        <div class="field">
+          <label for="f-pass">password</label>
+          <input id="f-pass" type="password" required>
+        </div>
+      </div>
+      <div class="field">
+        <label for="f-otp">otp code</label>
+        <input id="f-otp" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="000000" required>
+      </div>
+      <button class="btn primary" type="submit" id="login-btn" style="width:100%">login</button>
+    </form>
+  </div>
+
+  <script>
+    "use strict";
+    document.addEventListener("DOMContentLoaded", function () {
+      const errBox = document.getElementById("login-error");
+      const btn = document.getElementById("login-btn");
+      const form = document.getElementById("login-form");
+
+      function showError(msg) {
+        errBox.textContent = msg;
+        errBox.classList.add("show");
+      }
+
+      async function tryExistingSession() {
+        if (!App.Store.hasSession()) return;
+        const urlField = document.getElementById("f-url");
+        const prefixField = document.getElementById("f-prefix");
+        urlField.value = App.Store.url;
+        prefixField.value = App.Store.prefix;
+        btn.disabled = true;
+        btn.textContent = "restoring session...";
+        const ok = await App.refreshAccessToken();
+        if (ok) {
+          location.replace("dashboard.html");
+          return;
+        }
+        App.Store.clear();
+        btn.disabled = false;
+        btn.textContent = "login";
+      }
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        errBox.classList.remove("show");
+        const url = document.getElementById("f-url").value.trim().replace(/\/+$/, "");
+        const prefix = document.getElementById("f-prefix").value.trim().replace(/^\/+|\/+$/g, "");
+        const username = document.getElementById("f-user").value.trim();
+        const password = document.getElementById("f-pass").value;
+        const otp = document.getElementById("f-otp").value.trim();
+
+        btn.disabled = true;
+        btn.textContent = "authenticating...";
+        let res;
+        try {
+          res = await fetch(`${url}/${prefix}/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username, password, otp_code: otp }),
+          });
+        } catch (err) {
+          showError(`network error: ${err.message}`);
+          btn.disabled = false;
+          btn.textContent = "login";
+          return;
+        }
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || !data.refreshToken) {
+          showError(data && data.msg ? data.msg : `login failed (HTTP ${res.status})`);
+          btn.disabled = false;
+          btn.textContent = "login";
+          return;
+        }
+        App.Store.setLogin(url, prefix, data.refreshToken);
+        const refreshed = await App.refreshAccessToken();
+        if (!refreshed) {
+          showError("login ok but token refresh failed — check url/prefix");
+          App.Store.clear();
+          btn.disabled = false;
+          btn.textContent = "login";
+          return;
+        }
+        location.replace("dashboard.html");
+      });
+
+      tryExistingSession();
+    });
+  </script>
+</body>
+</html>

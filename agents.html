@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>fus3 // b0mb</title>
+  <link rel="icon" type="image/png" href="assets/b0mb_favicon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="wrap">
+    <div class="page-head">
+      <h1>agents</h1>
+      <div class="sub">review the queue, accept agents with a payload, upload malware, generate one-time links</div>
+    </div>
+
+    <div class="grid two">
+      <div class="card">
+        <div class="card-head"><h2>malware upload</h2></div>
+        <form id="upload-form">
+          <div class="field">
+            <label for="upload-file">payload file</label>
+            <input id="upload-file" type="file" required>
+          </div>
+          <button class="btn primary" type="submit">upload (multipart)</button>
+          <span class="form-hint">the filename here is what you type when accepting an agent</span>
+        </form>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>one-time link (OTL)</h2></div>
+        <form id="otl-form">
+          <div class="field">
+            <label for="otl-file">uploaded malware filename</label>
+            <input id="otl-file" type="text" placeholder="calc.bin" required>
+          </div>
+          <button class="btn primary" type="submit">generate OTL</button>
+        </form>
+        <div class="panel" id="otl-result" hidden>
+          <h3>one-time jwt</h3>
+          <pre class="code" id="otl-token"></pre>
+          <div class="btn-row" style="margin-top:8px">
+            <button class="btn sm" id="otl-copy">copy jwt</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>agent queue</h2><span class="spacer"></span><span class="count" id="agents-count">0</span>
+        <button class="btn sm" id="agents-refresh">refresh</button>
+      </div>
+      <div id="agents-body"><div class="skeleton">loading...</div></div>
+    </div>
+  </main>
+
+  <script>
+    "use strict";
+
+    document.addEventListener("DOMContentLoaded", async () => {
+      if (!(await App.initPage("agents.html"))) return;
+      document.getElementById("agents-refresh").addEventListener("click", loadAgents);
+      document.getElementById("upload-form").addEventListener("submit", onUpload);
+      document.getElementById("otl-form").addEventListener("submit", onOtl);
+      document.getElementById("otl-copy").addEventListener("click", () => {
+        App.copyText(document.getElementById("otl-token").textContent).then((ok) => App.toast(ok ? "jwt copied" : "copy failed", ok ? "ok" : "err"));
+      });
+      await loadAgents();
+    });
+
+    async function loadAgents() {
+      const body = document.getElementById("agents-body");
+      const res = await App.api("/agents");
+      if (!res.ok) {
+        body.innerHTML = `<div class="empty">${App.esc(res.error)}</div>`;
+        return;
+      }
+      const agents = (res.data && res.data.agents) || [];
+      document.getElementById("agents-count").textContent = agents.length;
+      if (!agents.length) {
+        body.innerHTML = `<div class="empty">agent queue empty</div>`;
+        return;
+      }
+      body.innerHTML = `
+        <table class="table">
+          <thead><tr><th>username</th><th>uid</th><th>status</th><th>file</th><th>registered</th><th>actions</th></tr></thead>
+          <tbody id="agents-tbody"></tbody>
+        </table>`;
+      const tbody = document.getElementById("agents-tbody");
+      for (const a of agents) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${App.esc(a.username)}</td>
+          <td><code>${App.esc(a.uid || a._id)}</code></td>
+          <td><span class="badge ${a.status === "accepted" ? "ok" : "pending"}">${App.esc(a.status)}</span></td>
+          <td>${a.file ? `<code>${App.esc(a.file)}</code>` : "-"}</td>
+          <td>${App.esc(App.fmtTime(a.createdAt))}</td>
+          <td><div class="actions">
+            ${a.status === "accepted"
+              ? `<button class="btn sm" data-act="otl" data-file="${App.esc(a.file || "")}">gen OTL</button>`
+              : `<button class="btn primary sm" data-act="accept" data-id="${App.esc(a._id)}">accept</button>`}
+          </div></td>`;
+        tbody.appendChild(tr);
+        if (a.status !== "accepted") {
+          const sub = document.createElement("tr");
+          sub.className = "subrow";
+          sub.hidden = true;
+          sub.dataset.for = a._id;
+          sub.innerHTML = `<td colspan="6"><div class="panel">
+            <form class="form-row" data-accept-form="${App.esc(a._id)}">
+              <div class="field" style="flex:2">
+                <label>malware filename (must match a prior /agents/upload)</label>
+                <input type="text" name="file" placeholder="calc.bin" required>
+              </div>
+              <div class="field" style="align-self:flex-end">
+                <button class="btn primary" type="submit">confirm accept</button>
+                <button class="btn" type="button" data-cancel>cancel</button>
+              </div>
+            </form>
+          </div></td>`;
+          tbody.appendChild(sub);
+        }
+      }
+
+      $$("button[data-act=accept]", tbody).forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const sub = tbody.querySelector(`tr[data-for="${btn.dataset.id}"]`);
+          if (sub) sub.hidden = !sub.hidden;
+        });
+      });
+      $$("form[data-accept-form]", tbody).forEach((form) => {
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          await acceptAgent(form.dataset.acceptForm, form.querySelector("input[name=file]").value.trim());
+        });
+        form.querySelector("[data-cancel]").addEventListener("click", () => {
+          const sub = form.closest("tr.subrow");
+          if (sub) sub.hidden = true;
+        });
+      });
+      $$("button[data-act=otl]", tbody).forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.getElementById("otl-file").value = btn.dataset.file || "";
+          document.getElementById("otl-file").scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+      });
+    }
+
+    async function acceptAgent(id, file) {
+      const res = await App.api("/agents", { method: "POST", body: { id, action: "accept", file } });
+      if (res.ok) App.toast(`agent accepted with ${file}`);
+      else App.toast(res.error, "err");
+      loadAgents();
+    }
+
+    async function onUpload(e) {
+      e.preventDefault();
+      const file = document.getElementById("upload-file").files[0];
+      if (!file) { App.toast("pick a file", "warn"); return; }
+      const form = new FormData();
+      form.append("file", file);
+      const res = await App.api("/agents/upload", { method: "POST", form });
+      if (res.ok) App.toast(`uploaded ${file.name}`);
+      else App.toast(res.error, "err");
+    }
+
+    async function onOtl(e) {
+      e.preventDefault();
+      const file = document.getElementById("otl-file").value.trim();
+      const res = await App.api("/agents/generate", { method: "POST", body: { file } });
+      if (!res.ok) { App.toast(res.error, "err"); return; }
+      document.getElementById("otl-result").hidden = false;
+      document.getElementById("otl-token").textContent = res.data.token;
+      App.toast("OTL generated");
+    }
+  </script>
+</body>
+</html>

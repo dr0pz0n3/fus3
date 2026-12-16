@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>fus3 // b0mb</title>
+  <link rel="icon" type="image/png" href="assets/b0mb_favicon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="wrap">
+    <div class="page-head">
+      <h1>logs</h1>
+      <div class="sub">all unit hits</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>all logs</h2><span class="spacer"></span><span class="count" id="log-total">-</span>
+        <button class="btn sm" id="logs-refresh">refresh</button>
+      </div>
+      <div class="form-row">
+        <div class="field">
+          <label for="log-unit">unit filter</label>
+          <select id="log-unit"><option value="">all units</option></select>
+        </div>
+        <div class="field" style="flex:0;align-self:flex-end">
+          <label style="text-transform:none;letter-spacing:0"><input type="checkbox" id="log-auto"> auto-refresh 10s</label>
+        </div>
+      </div>
+      <div class="pager">
+        <button class="btn sm" id="log-prev" disabled>&laquo; prev</button>
+        <button class="btn sm" id="log-next" disabled>next &raquo;</button>
+        <label>limit
+          <select id="log-limit">
+            <option>25</option><option selected>50</option><option>100</option>
+            <option>250</option><option>500</option>
+          </select>
+        </label>
+        <span class="status" id="log-status">-</span>
+      </div>
+      <div class="log-split" style="margin-top:10px">
+        <div id="log-list"><div class="skeleton">loading...</div></div>
+        <div class="panel" id="log-inspect"><div class="empty">click a log to inspect</div></div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    "use strict";
+
+    const state = { page: 1, limit: 50, total: 0, pages: 1, logs: [], selected: null, timer: null };
+
+    document.addEventListener("DOMContentLoaded", async () => {
+      if (!(await App.initPage("logs.html"))) return;
+      document.getElementById("logs-refresh").addEventListener("click", fetchLogs);
+      document.getElementById("log-unit").addEventListener("change", () => { state.page = 1; fetchLogs(); });
+      document.getElementById("log-limit").addEventListener("change", (e) => {
+        state.limit = parseInt(e.target.value, 10);
+        state.page = 1;
+        fetchLogs();
+      });
+      document.getElementById("log-prev").addEventListener("click", () => { state.page = Math.max(1, state.page - 1); fetchLogs(); });
+      document.getElementById("log-next").addEventListener("click", () => { state.page = Math.min(state.pages, state.page + 1); fetchLogs(); });
+      document.getElementById("log-auto").addEventListener("change", (e) => {
+        if (state.timer) { clearInterval(state.timer); state.timer = null; }
+        if (e.target.checked) state.timer = setInterval(fetchLogs, 10000);
+      });
+      await loadUnits();
+      await fetchLogs();
+    });
+
+    async function loadUnits() {
+      const res = await App.api("/unit");
+      const select = document.getElementById("log-unit");
+      if (!res.ok) return;
+      const units = (res.data && res.data.units) || [];
+      const current = select.value;
+      select.innerHTML = `<option value="">all units</option>` + units
+        .map((u) => `<option value="${App.esc(u.token)}">${App.esc(u.label)} (${App.esc(u.token)})</option>`)
+        .join("");
+      if (current) select.value = current;
+    }
+
+    async function fetchLogs() {
+      const token = document.getElementById("log-unit").value;
+      const qs = `page=${state.page}&limit=${state.limit}${token ? `&token=${encodeURIComponent(token)}` : ""}`;
+      const res = await App.api(`/l/?${qs}`);
+      const list = document.getElementById("log-list");
+      if (!res.ok) {
+        state.logs = [];
+        state.total = 0;
+        state.pages = 1;
+        list.innerHTML = `<div class="empty">${App.esc(res.error)}</div>`;
+        updatePager();
+        return;
+      }
+      state.logs = res.data.logs || [];
+      state.page = res.data.page;
+      state.limit = res.data.limit;
+      state.total = res.data.total;
+      state.pages = res.data.pages;
+      document.getElementById("log-total").textContent = state.total;
+      App.renderLogInspect(document.getElementById("log-inspect"), state.selected);
+      App.renderLogsInto(list, state.logs, (log) => {
+        state.selected = log;
+        App.renderLogInspect(document.getElementById("log-inspect"), log);
+        $$("#log-list .log-line").forEach((el) => el.classList.toggle("selected", el.dataset.id === log._id));
+      }, state.selected && state.selected._id);
+      updatePager();
+    }
+
+    function updatePager() {
+      document.getElementById("log-prev").disabled = state.page <= 1;
+      document.getElementById("log-next").disabled = state.page >= state.pages;
+      document.getElementById("log-status").textContent = `page ${state.page}/${state.pages}, total ${state.total}`;
+    }
+  </script>
+</body>
+</html>
