@@ -164,7 +164,7 @@ function buildNav(active) {
     `<a href="${href}"${href === active ? ' class="active"' : ""}>${label}</a>`
   ).join("");
   header.innerHTML = `
-    <a class="brand" href="dashboard.html"><img src="assets/b0mb.png" alt="b0mb">fus3 // b0mb</a>
+    <a class="brand" href="/"><img src="assets/b0mb.png" alt="b0mb">fus3 // b0mb</a>
     <nav>${links}</nav>
     <span class="spacer"></span>
     <span class="whoami" title="${esc(Store.url)}">${esc(Store.url)}${Store.prefix ? `/${esc(Store.prefix)}` : ""}</span>
